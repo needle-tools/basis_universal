@@ -1407,6 +1407,7 @@ class basis_encoder
     bool m_threading_enabled = false;
     uint32_t m_num_extra_worker_threads = 0;
     float m_last_encode_mip0_rgba_psnr = 0.0f;
+    emscripten::val m_progress_callback = emscripten::val::null();
 
 public:
     basis_compressor_params m_params;
@@ -1419,6 +1420,22 @@ public:
     {
         m_threading_enabled = enabled_flag;
         m_num_extra_worker_threads = num_extra_worker_threads;
+    }
+
+    // Set a JavaScript callback function for progress reporting.
+    // Callback receives (percent: number) where percent is 0-100.
+    void set_progress_callback(emscripten::val callback)
+    {
+        m_progress_callback = callback;
+    }
+
+    static void progress_callback_proxy(float percent, void* user_data)
+    {
+        basis_encoder* self = reinterpret_cast<basis_encoder*>(user_data);
+        if (!self)
+            return;
+        if (!self->m_progress_callback.isNull() && !self->m_progress_callback.isUndefined())
+            self->m_progress_callback(percent);
     }
 
 	// Only valid for LDR inputs.
@@ -1541,6 +1558,7 @@ public:
         // We don't use threading for now, but the compressor needs a job pool.
         uint32_t num_new_threads = 0;
         bool enable_threading = false;
+        const bool has_progress_callback = !m_progress_callback.isNull() && !m_progress_callback.isUndefined();
         
 #if WASM_THREADS_ENABLED
         if ((emscripten_has_threading_support()) && (m_threading_enabled) && (m_num_extra_worker_threads))
@@ -1582,6 +1600,10 @@ public:
         }
 
         params.m_pJob_pool = &jpool;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+        params.m_pProgress_callback = has_progress_callback ? &basis_encoder::progress_callback_proxy : nullptr;
+        params.m_pProgress_callback_user_data = has_progress_callback ? this : nullptr;
+#endif
 
         params.m_multithreading = enable_threading;
 
@@ -2642,6 +2664,12 @@ EMSCRIPTEN_BINDINGS(basis_codec) {
     // At the minimum, you must provided at least 1 source slice by calling setSliceSourceImage() or setSliceSourceImageHDR() (for UASTC HDR) before calling this method.
     .function("encode", optional_override([](basis_encoder& self, const emscripten::val& dst_basis_file_js_val) {
         return self.encode(dst_basis_file_js_val);
+    }))
+
+    // Set a progress callback function that receives (stage: string, percent: number).
+    // Callback receives percent complete (0-100), throttled to ~1% or 250ms.
+    .function("setProgressCallback", optional_override([](basis_encoder& self, emscripten::val callback) {
+        self.set_progress_callback(callback);
     }))
 
     .function("getLastEncodeMip0RGBAPSNR", optional_override([](basis_encoder& self) {

@@ -17,6 +17,12 @@
 #include <unordered_set>
 #include <atomic>
 #include <map>
+#include <chrono>
+
+#if BASISU_ENABLE_PROGRESS_CALLBACKS && defined(__EMSCRIPTEN__) && defined(WASM_THREADS_ENABLED)
+#include <emscripten/threading.h>
+#include <emscripten/threading_legacy.h>
+#endif
 
 //#define UASTC_HDR_DEBUG_SAVE_CATEGORIZED_BLOCKS
 
@@ -51,6 +57,50 @@ using namespace buminiz;
 
 namespace basisu
 {
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+#if defined(__EMSCRIPTEN__) && defined(WASM_THREADS_ENABLED)
+#ifndef EM_FUNC_SIG_VP
+#define EM_FUNC_SIG_VP (EM_FUNC_SIG_RETURN_VALUE_V | EM_FUNC_SIG_WITH_N_PARAMETERS(1) | EM_FUNC_SIG_SET_PARAM(0, EM_FUNC_SIG_PARAM_P))
+#endif
+
+struct progress_callback_payload
+{
+	basis_compressor_params::progress_callback_func m_callback;
+	void* m_user_data;
+	float m_percent;
+};
+
+static void progress_callback_thunk(void* arg)
+{
+	progress_callback_payload* payload = reinterpret_cast<progress_callback_payload*>(arg);
+	if (!payload)
+		return;
+	payload->m_callback(payload->m_percent, payload->m_user_data);
+	delete payload;
+}
+#endif
+
+static inline void dispatch_progress_callback(basis_compressor_params::progress_callback_func callback, void* user_data, float percent)
+{
+#if defined(__EMSCRIPTEN__) && defined(WASM_THREADS_ENABLED)
+	if (!callback)
+		return;
+	if (emscripten_is_main_runtime_thread())
+	{
+		callback(percent, user_data);
+	}
+	else
+	{
+		progress_callback_payload* payload = new progress_callback_payload{ callback, user_data, percent };
+		emscripten_async_run_in_main_runtime_thread(EM_FUNC_SIG_VP, progress_callback_thunk, payload);
+	}
+#else
+	if (callback)
+		callback(percent, user_data);
+#endif
+}
+#endif
+
 	static float uastc_ldr_4x4_lambda_from_quality(float q) 
 	{
 		q = clamp<float>(q, 0.0f, 1.0f);
@@ -1072,6 +1122,10 @@ namespace basisu
 		std::mutex status_output_mutex;
 		uint32_t total_blocks_processed = 0;
 		float last_percentage_printed = 0;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+		float last_progress_percent = -1.0f;
+		auto last_progress_time = std::chrono::steady_clock::now();
+#endif
 
 		for (uint32_t slice_index = 0; slice_index < m_slice_descs.size(); slice_index++)
 		{
@@ -1092,7 +1146,11 @@ namespace basisu
 							
 				m_params.m_pJob_pool->add_job([this, first_index, last_index, num_blocks_x, num_blocks_y, total_blocks, &source_image, 
 					&tex, &any_failures, &enc_stats, &unique_block_descs, &unique_block_desc_mutex, 
-					&status_output_mutex, &total_blocks_processed, &last_percentage_printed]
+					&status_output_mutex, &total_blocks_processed, &last_percentage_printed
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+					, &last_progress_percent, &last_progress_time
+#endif
+					]
 					{
 						BASISU_NOTE_UNUSED(num_blocks_y);
 
@@ -1207,10 +1265,17 @@ namespace basisu
 
 						} // block_index
 						
-						if (m_params.m_status_output)
+						if (m_params.m_status_output
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							|| m_params.m_pProgress_callback
+#endif
+						)
 						{
-							float percent_done = 0;
+							float percent_done = 0.0f;
 							bool print_flag = false;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							bool progress_flag = false;
+#endif
 
 							{
 								std::lock_guard<std::mutex> lck(status_output_mutex);
@@ -1225,15 +1290,33 @@ namespace basisu
 
 									print_flag = true;
 								}
+
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+								if (m_params.m_pProgress_callback)
+								{
+									auto now = std::chrono::steady_clock::now();
+									auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress_time).count();
+									if ((percent_done >= 100.0f) || (last_progress_percent < 0.0f) || ((percent_done - last_progress_percent) >= 1.0f) || (elapsed_ms >= 250))
+									{
+										last_progress_percent = percent_done;
+										last_progress_time = now;
+										progress_flag = true;
+									}
+								}
+#endif
 							}
 
 							// minor print race here, doesn't matter
-							if (print_flag)
+							if (print_flag && m_params.m_status_output)
 								debug_printf("basis_compressor::encode_slices_to_uastc_4x4_hdr: %3.1f%% done\n", percent_done);
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							if (progress_flag && m_params.m_pProgress_callback)
+								dispatch_progress_callback(m_params.m_pProgress_callback, m_params.m_pProgress_callback_user_data, percent_done);
+#endif
 						}
 
 					});
-			
+
 			} // block_index_iter
 
 			m_params.m_pJob_pool->wait_for_all();
@@ -1499,6 +1582,10 @@ namespace basisu
 			std::mutex status_output_mutex;
 			uint32_t total_blocks_processed = 0;
 			float last_percentage_printed = 0;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+			float last_progress_percent = -1.0f;
+			auto last_progress_time = std::chrono::steady_clock::now();
+#endif
 						
 			const uint32_t N = 256;
 			for (uint32_t block_index_iter = 0; block_index_iter < total_blocks; block_index_iter += N)
@@ -1507,7 +1594,11 @@ namespace basisu
 				const uint32_t last_index = minimum<uint32_t>(total_blocks, block_index_iter + N);
 								
 				m_params.m_pJob_pool->add_job([this, first_index, last_index, num_blocks_x, num_blocks_y, total_blocks, &source_image, &tex,
-					&status_output_mutex, &total_blocks_processed, &last_percentage_printed]
+					&status_output_mutex, &total_blocks_processed, &last_percentage_printed
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+					, &last_progress_percent, &last_progress_time
+#endif
+					]
 					{
 						BASISU_NOTE_UNUSED(num_blocks_y);
 						
@@ -1530,10 +1621,17 @@ namespace basisu
 
 						} // block_index
 
-						if (m_params.m_status_output)
+						if (m_params.m_status_output
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							|| m_params.m_pProgress_callback
+#endif
+						)
 						{
-							float percent_done = 0;
+							float percent_done = 0.0f;
 							bool print_flag = false;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							bool progress_flag = false;
+#endif
 
 							{
 								std::lock_guard<std::mutex> lck(status_output_mutex);
@@ -1548,16 +1646,34 @@ namespace basisu
 
 									print_flag = true;
 								}
+
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+								if (m_params.m_pProgress_callback)
+								{
+									auto now = std::chrono::steady_clock::now();
+									auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - last_progress_time).count();
+									if ((percent_done >= 100.0f) || (last_progress_percent < 0.0f) || ((percent_done - last_progress_percent) >= 1.0f) || (elapsed_ms >= 250))
+									{
+										last_progress_percent = percent_done;
+										last_progress_time = now;
+										progress_flag = true;
+									}
+								}
+#endif
 							}
 
 							// minor print race here, doesn't matter
-							if (print_flag)
+							if (print_flag && m_params.m_status_output)
 								debug_printf("basis_compressor::encode_slices_to_uastc_4x4_ldr: %3.1f%% done\n", percent_done);
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+							if (progress_flag && m_params.m_pProgress_callback)
+								dispatch_progress_callback(m_params.m_pProgress_callback, m_params.m_pProgress_callback_user_data, percent_done);
+#endif
 						}
 
 					});
 
-			} // block_index_iter
+				} // block_index_iter
 
 			m_params.m_pJob_pool->wait_for_all();
 

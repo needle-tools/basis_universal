@@ -32,6 +32,10 @@
 	#error BASISD_SUPPORT_KTX2_ZSTD is undefined
 #endif
 
+#ifndef BASISU_ENABLE_PROGRESS_CALLBACKS
+#define BASISU_ENABLE_PROGRESS_CALLBACKS 1
+#endif
+
 #if !BASISD_SUPPORT_KTX2
 	#error BASISD_SUPPORT_KTX2 must be enabled when building the encoder. To reduce code size if KTX2 support is not needed, set BASISD_SUPPORT_KTX2_ZSTD to 0
 #endif
@@ -396,6 +400,10 @@ namespace basisu
 			m_xuastc_ldr_blurring.clear();
 						
 			m_pJob_pool = nullptr;
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+			m_pProgress_callback = nullptr;
+			m_pProgress_callback_user_data = nullptr;
+#endif
 		}
 				
 		// Configures the compressor's mode by setting the proper parameters (which were preserved for backwards compatibility with old code).
@@ -749,6 +757,14 @@ namespace basisu
 												
 		// Job pool, MUST not be nullptr;
 		job_pool *m_pJob_pool;
+
+#if BASISU_ENABLE_PROGRESS_CALLBACKS
+		// Progress callback - called with percentage (0-100) during encoding.
+		// Can be nullptr. The callback may be called from worker threads.
+		typedef void (*progress_callback_func)(float percent_complete, void* user_data);
+		progress_callback_func m_pProgress_callback;
+		void* m_pProgress_callback_user_data;
+#endif
 
 		// Returns the current format mode as set by set_format_mode() above.
 		// Because of backwards API compatibility we don't use this directly yet, it's just here to aid the transition to the new API.

@@ -5,6 +5,10 @@ project(basisu_encoder_js)
 option(KTX2_ZSTANDARD "Enable KTX2 Zstandard support" TRUE)
 message("KTX2_ZSTANDARD=${KTX2_ZSTANDARD}")
 
+# Toggle progress callback support (ON by default).
+option(BASISU_ENABLE_PROGRESS_CALLBACKS "Enable BasisU progress callbacks" TRUE)
+message("BASISU_ENABLE_PROGRESS_CALLBACKS=${BASISU_ENABLE_PROGRESS_CALLBACKS}")
+
 # Only for Emscripten builds.
 if(EMSCRIPTEN)
   set(CMAKE_CXX_STANDARD 17)
@@ -88,6 +92,7 @@ if(EMSCRIPTEN)
     BASISU_SUPPORT_ENCODING=1
     BASISU_SUPPORT_SSE=0
     BASISD_SUPPORT_XUASTC=1
+    BASISU_ENABLE_PROGRESS_CALLBACKS=$<IF:$<BOOL:${BASISU_ENABLE_PROGRESS_CALLBACKS}>,1,0>
     ${ZSTD_DEFINITION}
   )
 
