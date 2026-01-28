@@ -33,10 +33,10 @@
 
 // This check can be removed, but you risk crashing on larger images in 32-bit WASM. Also, ETC1S/UASTC LDR 4x4 encoding uses way less memory than UASTC HDR 6x6 encoding, so you could boost this in those cases.
 // 32-bit WASM limitation (TODO: remove for 64-bit), to prevent OOM crashes during HDR encoding in particular.
-// TODO: Even WASM64 in Chrome has limits which seem too low for us. For now, just impose this limit.
+// WASM64 with Memory64 can handle much larger allocations (up to 16GB typically), so we allow 64M pixels (enough for 8K PMREM at 6144x8192)
 #ifdef __wasm64__
-    #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS (1024*1024*12)
-    #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS_HIGHER_LIMIT (1024*1024*12)
+    #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS (1024*1024*64)
+    #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS_HIGHER_LIMIT (1024*1024*64)
 #else
     #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS (1024*1024*4)
     #define BASISU_ENCODER_MAX_SOURCE_IMAGE_PIXELS_HIGHER_LIMIT (1024*1024*12)
