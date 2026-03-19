@@ -28,6 +28,26 @@ option(BASISU_BUILD_PYTHON "Build native Python module via pybind11" OFF)
 
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin)
 
+find_package(Git QUIET)
+set(BASISU_GIT_SHA "unknown")
+if(GIT_FOUND)
+    execute_process(
+        COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE BASISU_GIT_SHA
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+    )
+endif()
+if(NOT BASISU_GIT_SHA)
+    set(BASISU_GIT_SHA "unknown")
+endif()
+file(MAKE_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+set(BASISU_GIT_SHA_STAMP ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/SHA_${BASISU_GIT_SHA}.txt)
+file(WRITE ${BASISU_GIT_SHA_STAMP} "${BASISU_GIT_SHA}\n")
+message(STATUS "BasisU source commit SHA: ${BASISU_GIT_SHA}")
+message(STATUS "BasisU SHA stamp: ${BASISU_GIT_SHA_STAMP}")
+
 # For MSVC builds default to SSE enabled, and determine if it's a 64-bit (-A x64) vs. 32-bit (-A Win32) build.
 if (MSVC)
     option(BASISU_SSE "SSE 4.1 support" TRUE)
@@ -343,7 +363,7 @@ if (BASISU_BUILD_WASM)
         
     endif()
 
-    # 256 MB initial, 3.5 GB max — safe defaults for BasisU
+    # 256 MB initial, 3.5 GB max ï¿½ safe defaults for BasisU
     target_link_options(basisu PRIVATE
         -Wl,--initial-memory=268435456
         -Wl,--max-memory=3758096384

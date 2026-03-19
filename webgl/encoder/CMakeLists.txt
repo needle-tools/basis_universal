@@ -1,6 +1,25 @@
 cmake_minimum_required(VERSION 3.5)
 project(basisu_encoder_js)
 
+find_package(Git QUIET)
+set(BASISU_GIT_SHA "unknown")
+if(GIT_FOUND)
+  execute_process(
+    COMMAND ${GIT_EXECUTABLE} rev-parse HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../..
+    OUTPUT_VARIABLE BASISU_GIT_SHA
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+endif()
+if(NOT BASISU_GIT_SHA)
+  set(BASISU_GIT_SHA "unknown")
+endif()
+set(BASISU_WEBGL_SHA_STAMP ${CMAKE_CURRENT_BINARY_DIR}/SHA_${BASISU_GIT_SHA}.txt)
+file(WRITE ${BASISU_WEBGL_SHA_STAMP} "${BASISU_GIT_SHA}\n")
+message(STATUS "BasisU source commit SHA: ${BASISU_GIT_SHA}")
+message(STATUS "BasisU SHA stamp: ${BASISU_WEBGL_SHA_STAMP}")
+
 # Toggle Zstd support for KTX2 (ON by default).
 option(KTX2_ZSTANDARD "Enable KTX2 Zstandard support" TRUE)
 message("KTX2_ZSTANDARD=${KTX2_ZSTANDARD}")
